@@ -1111,21 +1111,32 @@
 
         async function downloadFile(format) {
             try {
+                showStatus(`Preparing ${format.toUpperCase()} export...`, 'info');
                 const response = await fetch(`/api/export?format=${format}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(currentData)
                 });
+                
+                if (!response.ok) throw new Error('Server export failed');
+                
                 const blob = await response.blob();
                 const url = window.URL.createObjectURL(blob);
                 const a = document.createElement('a');
+                a.style.display = 'none';
                 a.href = url;
                 const ext = format === 'excel' ? 'xls' : format;
                 a.download = `plt_export_${new Date().getTime()}.${ext}`;
                 document.body.appendChild(a);
                 a.click();
-                document.body.removeChild(a);
-                window.URL.revokeObjectURL(url);
+                
+                // Cleanup
+                setTimeout(() => {
+                    document.body.removeChild(a);
+                    window.URL.revokeObjectURL(url);
+                }, 100);
+                
+                showStatus(`${format.toUpperCase()} exported successfully.`, 'success');
             } catch (err) {
                 showStatus('Export failed: ' + err.message, 'error');
             }
