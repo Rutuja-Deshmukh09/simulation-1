@@ -1051,12 +1051,19 @@
             ctx.strokeStyle = '#2d3e5f';
             ctx.lineWidth = 3;
             ctx.beginPath();
-            nodes.forEach((n, i) => {
-                const x = padding + (n.coordinates[0] - minX) * scaleX;
-                const y = padding + (n.coordinates[1] - minY) * scaleY;
-                if (i === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-            });
+            
+            // Draw all pipe connections (in this case, connecting nodes sequentially)
+            for (let i = 0; i < nodes.length - 1; i++) {
+                const n1 = nodes[i];
+                const n2 = nodes[i+1];
+                const x1 = padding + (n1.coordinates[0] - minX) * scaleX;
+                const y1 = padding + (n1.coordinates[1] - minY) * scaleY;
+                const x2 = padding + (n2.coordinates[0] - minX) * scaleX;
+                const y2 = padding + (n2.coordinates[1] - minY) * scaleY;
+                
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+            }
             ctx.stroke();
 
             // Draw Nodes with dynamic sizing/coloring based on current data
@@ -1102,19 +1109,31 @@
             elements.exportCsv.disabled = false;
         }
 
-        elements.exportJson.addEventListener('click', async () => {
-            const response = await fetch('/api/export', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(currentData)
-            });
-            const blob = await response.blob();
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `plt_export_${new Date().getTime()}.json`;
-            a.click();
-        });
+        async function downloadFile(format) {
+            try {
+                const response = await fetch(`/api/export?format=${format}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(currentData)
+                });
+                const blob = await response.blob();
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                const ext = format === 'excel' ? 'xls' : format;
+                a.download = `plt_export_${new Date().getTime()}.${ext}`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                window.URL.revokeObjectURL(url);
+            } catch (err) {
+                showStatus('Export failed: ' + err.message, 'error');
+            }
+        }
+
+        elements.exportJson.addEventListener('click', () => downloadFile('json'));
+        elements.exportCsv.addEventListener('click', () => downloadFile('csv'));
+        elements.exportExcel.addEventListener('click', () => downloadFile('excel'));
 
         // Clear All
         elements.clearBtn.addEventListener('click', () => {

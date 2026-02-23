@@ -384,24 +384,73 @@ def verify_data():
 
 @app.route('/api/export', methods=['POST'])
 def export_data():
-    """Export parsed data as JSON"""
+    """Export parsed data as JSON, CSV, or Excel"""
     try:
         data = request.json
+        format_type = request.args.get('format', 'json')
         
         if not data:
             return jsonify({'error': 'No data provided'}), 400
         
-        # Create JSON response
-        json_data = json.dumps(data, indent=2, default=str)
+        if format_type == 'json':
+            json_data = json.dumps(data, indent=2, default=str)
+            return send_file(
+                io.BytesIO(json_data.encode('utf-8')),
+                mimetype='application/json',
+                as_attachment=True,
+                download_name=f"plt_data_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+            )
         
-        # Return as downloadable file
-        return send_file(
-            io.BytesIO(json_data.encode('utf-8')),
-            mimetype='application/json',
-            as_attachment=True,
-            download_name=f"plt_data_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-        )
-    
+        elif format_type == 'csv':
+            # Flatten data for CSV (Node ID, Elevation, Type, Time, Pressure, Velocity)
+            output = io.StringIO()
+            output.write("Node_ID,Type,Elevation,Time_s,Pressure_psi,Velocity_fps\n")
+            
+            nodes = data.get('nodes', {})
+            times = data.get('time_seconds', [])
+            
+            for node_id, node in nodes.items():
+                node_type = node.get('type', 'junction')
+                elev = node.get('elevation', 0)
+                pressures = node.get('pressure_psi', [])
+                velocities = node.get('velocity_fps', [])
+                
+                for i, t in enumerate(times):
+                    p = pressures[i] if i < len(pressures) else 0
+                    v = velocities[i] if i < len(velocities) else 0
+                    output.write(f"{node_id},{node_type},{elev},{t},{p},{v}\n")
+            
+            return send_file(
+                io.BytesIO(output.getvalue().encode('utf-8')),
+                mimetype='text/csv',
+                as_attachment=True,
+                download_name=f"plt_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+            )
+            
+        elif format_type == 'excel':
+            # Create a simple CSV-based Excel file (or use a library if available, 
+            # but since we want to be reliable without adding new deps if possible,
+            # we can use HTML table format which Excel opens perfectly)
+            output = io.StringIO()
+            output.write('<html><body><table border="1">')
+            output.write('<tr><th>Node ID</th><th>Type</th><th>Elevation</th><th>Time (s)</th><th>Pressure (psi)</th><th>Velocity (fps)</th></tr>')
+            
+            nodes = data.get('nodes', {})
+            times = data.get('time_seconds', [])
+            
+            for node_id, node in nodes.items():
+                for i, t in enumerate(times):
+                    output.write(f"<tr><td>{node_id}</td><td>{node.get('type')}</td><td>{node.get('elevation')}</td><td>{t}</td><td>{node.get('pressure_psi')[i]}</td><td>{node.get('velocity_fps')[i]}</td></tr>")
+            
+            output.write('</table></body></html>')
+            
+            return send_file(
+                io.BytesIO(output.getvalue().encode('utf-8')),
+                mimetype='application/vnd.ms-excel',
+                as_attachment=True,
+                download_name=f"plt_spreadsheet_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xls"
+            )
+            
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
