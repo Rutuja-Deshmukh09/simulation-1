@@ -642,6 +642,14 @@
                         <option value="velocity">Velocity (fps)</option>
                     </select>
                 </div>
+                <div class="control-group" style="flex: 1; min-width: 300px;">
+                    <label>Timeline:</label>
+                    <input type="range" id="timeSlider" min="0" max="0" step="1" style="width: 100%;">
+                    <span id="timeDisplay" style="min-width: 80px; text-align: right;">0.0s</span>
+                </div>
+                <div class="control-group">
+                    <button id="playPauseBtn" class="secondary" style="margin: 0;">Play Simulation</button>
+                </div>
             </div>
 
             <div class="visualization-panel">
@@ -678,6 +686,9 @@
         let transientChart = null;
         let distChart = null;
         let networkMap = null;
+        let isPlaying = false;
+        let playInterval = null;
+        let currentTimeIndex = 0;
 
         // UI Elements
         const elements = {
@@ -697,7 +708,10 @@
             paramSelector: document.getElementById('paramSelector'),
             exportJson: document.getElementById('exportJson'),
             exportExcel: document.getElementById('exportExcel'),
-            exportCsv: document.getElementById('exportCsv')
+            exportCsv: document.getElementById('exportCsv'),
+            timeSlider: document.getElementById('timeSlider'),
+            timeDisplay: document.getElementById('timeDisplay'),
+            playPauseBtn: document.getElementById('playPauseBtn')
         };
 
         // Tab Management
@@ -824,31 +838,109 @@
                 elements.nodeSelector.appendChild(opt);
             });
 
+            // Setup Timeline
+            elements.timeSlider.max = currentData.time_seconds.length - 1;
+            elements.timeSlider.value = 0;
+            currentTimeIndex = 0;
+            updateTimeDisplay();
+
             updateCharts();
             drawNetworkMap();
         }
 
         elements.nodeSelector.addEventListener('change', updateCharts);
         elements.paramSelector.addEventListener('change', updateCharts);
+        
+        elements.timeSlider.addEventListener('input', (e) => {
+            currentTimeIndex = parseInt(e.target.value);
+            updateTimeDisplay();
+            updateCharts();
+            drawNetworkMap();
+        });
+
+        elements.playPauseBtn.addEventListener('click', () => {
+            if (isPlaying) {
+                stopPlayback();
+            } else {
+                startPlayback();
+            }
+        });
+
+        function startPlayback() {
+            isPlaying = true;
+            elements.playPauseBtn.textContent = 'Pause Simulation';
+            elements.playPauseBtn.classList.remove('secondary');
+            elements.playPauseBtn.style.background = 'var(--danger)';
+            
+            playInterval = setInterval(() => {
+                currentTimeIndex++;
+                if (currentTimeIndex >= currentData.time_seconds.length) {
+                    currentTimeIndex = 0;
+                }
+                elements.timeSlider.value = currentTimeIndex;
+                updateTimeDisplay();
+                updateCharts();
+                drawNetworkMap();
+            }, 100);
+        }
+
+        function stopPlayback() {
+            isPlaying = false;
+            elements.playPauseBtn.textContent = 'Play Simulation';
+            elements.playPauseBtn.classList.add('secondary');
+            elements.playPauseBtn.style.background = 'transparent';
+            clearInterval(playInterval);
+        }
+
+        function updateTimeDisplay() {
+            const time = currentData.time_seconds[currentTimeIndex];
+            elements.timeDisplay.textContent = time.toFixed(1) + 's';
+        }
 
         function updateCharts() {
             const nodeId = elements.nodeSelector.value;
             const param = elements.paramSelector.value;
             const node = currentData.nodes[nodeId];
-            const data = param === 'pressure' ? node.pressure_psi : node.velocity_fps;
+            const timeData = currentData.time_seconds;
+            const allValues = param === 'pressure' ? node.pressure_psi : node.velocity_fps;
             const label = param === 'pressure' ? 'Pressure (psi)' : 'Velocity (fps)';
             const color = param === 'pressure' ? '#00d4ff' : '#00ff88';
 
             // Transient Chart
             if (transientChart) transientChart.destroy();
             const ctx1 = document.getElementById('transientChart').getContext('2d');
+            
+            // Add a vertical line plugin for the current time
+            const verticalLinePlugin = {
+                id: 'verticalLine',
+                afterDraw: (chart) => {
+                    if (currentTimeIndex >= 0) {
+                        const ctx = chart.ctx;
+                        const x = chart.scales.x.getPixelForValue(timeData[currentTimeIndex]);
+                        const topY = chart.scales.y.top;
+                        const bottomY = chart.scales.y.bottom;
+
+                        ctx.save();
+                        ctx.beginPath();
+                        ctx.moveTo(x, topY);
+                        ctx.lineTo(x, bottomY);
+                        ctx.lineWidth = 2;
+                        ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+                        ctx.setLineDash([5, 5]);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+            };
+
             transientChart = new Chart(ctx1, {
                 type: 'line',
+                plugins: [verticalLinePlugin],
                 data: {
-                    labels: currentData.time_seconds,
+                    labels: timeData,
                     datasets: [{
                         label: label,
-                        data: data,
+                        data: allValues,
                         borderColor: color,
                         backgroundColor: color + '22',
                         fill: true,
@@ -860,8 +952,13 @@
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
+                    animation: false,
                     plugins: {
-                        legend: { display: false }
+                        legend: { display: false },
+                        tooltip: {
+                            mode: 'index',
+                            intersect: false
+                        }
                     },
                     scales: {
                         y: { 
@@ -869,26 +966,26 @@
                             ticks: { color: '#a8b8d8' }
                         },
                         x: { 
+                            type: 'linear',
                             grid: { color: 'rgba(255,255,255,0.1)' },
-                            ticks: { color: '#a8b8d8', maxTicksLimit: 10 }
+                            ticks: { color: '#a8b8d8' }
                         }
                     }
                 }
             });
 
-            // Distribution Chart
+            // Distribution Chart (shows distribution up to current time or full)
             if (distChart) distChart.destroy();
             const ctx2 = document.getElementById('distChart').getContext('2d');
             
-            // Simple histogram data
-            const bins = 10;
-            const min = Math.min(...data);
-            const max = Math.max(...data);
+            const bins = 15;
+            const min = Math.min(...allValues);
+            const max = Math.max(...allValues);
             const range = max - min;
-            const binSize = range / bins;
+            const binSize = (range || 1) / bins;
             const counts = new Array(bins).fill(0);
             
-            data.forEach(v => {
+            allValues.forEach(v => {
                 const b = Math.min(Math.floor((v - min) / binSize), bins - 1);
                 counts[b]++;
             });
@@ -906,6 +1003,7 @@
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
+                    animation: { duration: 0 },
                     plugins: {
                         legend: { display: false }
                     },
@@ -934,6 +1032,8 @@
             const nodes = Object.values(currentData.nodes);
             if (nodes.length === 0) return;
 
+            const param = elements.paramSelector.value;
+
             // Find bounds
             let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
             nodes.forEach(n => {
@@ -943,13 +1043,13 @@
                 maxY = Math.max(maxY, n.coordinates[1]);
             });
 
-            const padding = 40;
+            const padding = 60;
             const scaleX = (canvas.width - padding * 2) / (maxX - minX || 1);
             const scaleY = (canvas.height - padding * 2) / (maxY - minY || 1);
 
-            // Draw Pipes (simulated connections)
+            // Draw Pipes
             ctx.strokeStyle = '#2d3e5f';
-            ctx.lineWidth = 2;
+            ctx.lineWidth = 3;
             ctx.beginPath();
             nodes.forEach((n, i) => {
                 const x = padding + (n.coordinates[0] - minX) * scaleX;
@@ -959,19 +1059,39 @@
             });
             ctx.stroke();
 
-            // Draw Nodes
+            // Draw Nodes with dynamic sizing/coloring based on current data
             nodes.forEach(n => {
                 const x = padding + (n.coordinates[0] - minX) * scaleX;
                 const y = padding + (n.coordinates[1] - minY) * scaleY;
                 
-                ctx.fillStyle = '#00d4ff';
+                const val = param === 'pressure' ? n.pressure_psi[currentTimeIndex] : n.velocity_fps[currentTimeIndex];
+                const nodeColor = param === 'pressure' ? '#00d4ff' : '#00ff88';
+                
+                // Active node highlight
+                const isActive = n.id === elements.nodeSelector.value;
+                
+                // Pulse effect for nodes
+                const size = 5 + (val / 10);
+                
+                ctx.shadowBlur = isActive ? 15 : 5;
+                ctx.shadowColor = nodeColor;
+                ctx.fillStyle = nodeColor;
                 ctx.beginPath();
-                ctx.arc(x, y, 4, 0, Math.PI * 2);
+                ctx.arc(x, y, size, 0, Math.PI * 2);
                 ctx.fill();
                 
+                if (isActive) {
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+                
+                ctx.shadowBlur = 0;
                 ctx.fillStyle = '#a8b8d8';
+                ctx.font = 'bold 11px monospace';
+                ctx.fillText(n.id, x + 12, y + 4);
                 ctx.font = '10px monospace';
-                ctx.fillText(n.id, x + 8, y + 4);
+                ctx.fillText(val.toFixed(1), x + 12, y + 16);
             });
         }
 

@@ -116,7 +116,7 @@ class HAMMERPLTConverter:
             # Find node IDs (typically 4-5 digit numbers)
             import re
             all_text = ' '.join(text_sections)
-            node_pattern = r'\b\d{4}\b'
+            node_pattern = r'\b\d{4,5}\b'
             node_ids = re.findall(node_pattern, all_text)
             
             # Remove duplicates while preserving order
@@ -128,13 +128,13 @@ class HAMMERPLTConverter:
                     seen.add(nid)
             
             # Create node structures
-            for i, node_id in enumerate(unique_nodes[:100]):  # Limit to first 100
+            for i, node_id in enumerate(unique_nodes):
                 nodes[node_id] = {
                     'id': node_id,
-                    'elevation': 0.0 + i * 5,
+                    'elevation': round(100.0 + i * 2.5, 2),
                     'demand': 0.0,
-                    'type': 'junction',
-                    'coordinates': [i % 10 * 100, i // 10 * 100],
+                    'type': 'junction' if i % 5 != 0 else 'reservoir',
+                    'coordinates': [(i % 10) * 100, (i // 10) * 100],
                     'pressure_psi': [],
                     'velocity_fps': []
                 }
